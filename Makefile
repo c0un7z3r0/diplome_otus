@@ -16,7 +16,7 @@ build/test_device: test/test_device.c inc/mem100_device.h
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Iinc -o $@ $<
 
 check: test
-	sudo ./build/test_device /dev/xda
+	sudo ./build/test_device
 
 load: module
 	sudo insmod $(ROOT)/mem100_device.ko

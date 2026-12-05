@@ -64,6 +64,27 @@ static const struct block_device_operations mem100_fops = {
     .owner = THIS_MODULE,
 };
 
+/* MBR entries use little-endian 512-byte LBA units. */
+static void mem100_mbr_init(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < 3; i++) {
+        u8 *entry = storage + 446 + i * 16;
+        u32 start = 2048 + i * (MEM100_PART_BYTES / SECTOR_SIZE);
+        u32 count = MEM100_PART_BYTES / SECTOR_SIZE;
+        unsigned int j;
+
+        entry[4] = 0x83;
+        for (j = 0; j < 4; j++) {
+            entry[8 + j] = start >> (8 * j);
+            entry[12 + j] = count >> (8 * j);
+        }
+    }
+    storage[510] = 0x55;
+    storage[511] = 0xaa;
+}
+
 static int __init mem100_init(void)
 {
     int ret;
@@ -72,6 +93,7 @@ static int __init mem100_init(void)
     if (!storage)
         return -ENOMEM;
 
+    mem100_mbr_init();
     tag_set.ops = &mq_ops;
     tag_set.nr_hw_queues = 1;
     tag_set.queue_depth = 128;
@@ -91,13 +113,13 @@ static int __init mem100_init(void)
         goto err_tags;
     }
     disk->fops = &mem100_fops;
-    disk->flags |= GENHD_FL_NO_PART;
+    /* Extended dev_t allocation supports partition scanning. */
     strscpy(disk->disk_name, MEM100_DISK_NAME, sizeof(disk->disk_name));
     set_capacity(disk, MEM100_CAPACITY_BYTES / SECTOR_SIZE);
     ret = add_disk(disk);
     if (ret)
         goto err_disk;
-    pr_info("mem100_device: /dev/%s (100 MiB) loaded\n", MEM100_DISK_NAME);
+    pr_info("mem100_device: /dev/%s (301 MiB) loaded\n", MEM100_DISK_NAME);
     return 0;
 
 err_disk:
