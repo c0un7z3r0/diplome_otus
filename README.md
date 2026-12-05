@@ -25,3 +25,12 @@ sudo blockdev --getsize64 /dev/xda
 ```
 
 Expected capacity: 104857600 bytes. Data is lost on unload.
+
+## Userspace test
+
+With the module loaded in a disposable VM, run `make check`.
+The test overwrites three 4 KiB regions of `/dev/xda`, including the first
+and last blocks. Do not run on a disk containing valuable data. Verify that
+`/sys/block/xda` belongs to this module before running the test.
+The test uses pwrite/pread, fsync and standard block ioctls (BLKGETSIZE64,
+BLKFLSBUF); these are not custom driver ioctls. Cache invalidation requires root.
