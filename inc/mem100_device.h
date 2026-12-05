@@ -1,0 +1,7 @@
+#ifndef MEM100_DEVICE_H
+#define MEM100_DEVICE_H
+
+#define MEM100_DISK_NAME "xda"
+#define MEM100_CAPACITY_BYTES (100ULL * 1024 * 1024)
+
+#endif
