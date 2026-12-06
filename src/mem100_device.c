@@ -30,6 +30,7 @@ static struct mem100_stats mem100_stats_snapshot(void)
     spin_lock_irqsave(&stats_lock, flags);
     copy = stats;
     spin_unlock_irqrestore(&stats_lock, flags);
+    copy.capacity_bytes = MEM100_CAPACITY_BYTES;
     return copy;
 }
 
@@ -57,6 +58,11 @@ static blk_status_t mem100_queue_rq(struct blk_mq_hw_ctx *hctx,
         status = BLK_STS_IOERR;
         goto finish;
     }
+    /* Keep the MBR and alignment gap immutable, even via the whole disk. */
+    if (op == REQ_OP_WRITE && length && offset < MEM100_RESERVED_BYTES) {
+        status = BLK_STS_IOERR;
+        goto finish;
+    }
     rq_for_each_segment(bvec, rq, iter) {
         void *mapped = kmap_local_page(bvec.bv_page);
         u8 *buffer = (u8 *)mapped + bvec.bv_offset;
@@ -71,10 +77,13 @@ static blk_status_t mem100_queue_rq(struct blk_mq_hw_ctx *hctx,
         offset += bvec.bv_len;
     }
     spin_lock_irqsave(&stats_lock, flags);
-    if (op == REQ_OP_READ)
+    if (op == REQ_OP_READ) {
         stats.read_requests++;
-    else
+        stats.bytes_read += length;
+    } else {
         stats.write_requests++;
+        stats.bytes_written += length;
+    }
     spin_unlock_irqrestore(&stats_lock, flags);
 finish:
     blk_mq_end_request(rq, status);
@@ -92,6 +101,10 @@ static int mem100_ioctl(struct block_device *bdev, blk_mode_t mode,
     unsigned long flags;
 
     switch (cmd) {
+    case MEM100_GET_STATS_V1:
+        copy = mem100_stats_snapshot();
+        return copy_to_user((void __user *)arg, &copy,
+                            sizeof(struct mem100_stats_v1)) ? -EFAULT : 0;
     case MEM100_GET_STATS:
         copy = mem100_stats_snapshot();
         return copy_to_user((void __user *)arg, &copy, sizeof(copy)) ? -EFAULT : 0;
@@ -122,7 +135,7 @@ static void mem100_mbr_init(void)
 
     for (i = 0; i < 3; i++) {
         u8 *entry = storage + 446 + i * 16;
-        u32 start = 2048 + i * (MEM100_PART_BYTES / SECTOR_SIZE);
+        u32 start = MEM100_RESERVED_BYTES / SECTOR_SIZE + i * (MEM100_PART_BYTES / SECTOR_SIZE);
         u32 count = MEM100_PART_BYTES / SECTOR_SIZE;
         unsigned int j;
 
@@ -144,6 +157,11 @@ static int mem100_proc_show(struct seq_file *m, void *unused)
 
     seq_printf(m, "capacity_bytes: %llu\nread_requests: %llu\nwrite_requests: %llu\n",
                MEM100_CAPACITY_BYTES, copy.read_requests, copy.write_requests);
+    seq_printf(m, "bytes_read: %llu\nbytes_written: %llu\n"
+               "disk: /dev/%s\npartitions: /dev/xda1 /dev/xda2 /dev/xda3\n"
+               "partition_size_mib: %llu\n",
+               copy.bytes_read, copy.bytes_written, MEM100_DISK_NAME,
+               MEM100_PART_BYTES / (1024 * 1024));
     return 0;
 }
 
@@ -170,6 +188,34 @@ static ssize_t capacity_bytes_show(const struct class *class,
 }
 static CLASS_ATTR_RO(capacity_bytes);
 
+
+static ssize_t bytes_read_show(const struct class *class,
+                                  const struct class_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%llu\n", mem100_stats_snapshot().bytes_read);
+}
+static CLASS_ATTR_RO(bytes_read);
+
+static ssize_t bytes_written_show(const struct class *class,
+                                  const struct class_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%llu\n", mem100_stats_snapshot().bytes_written);
+}
+static CLASS_ATTR_RO(bytes_written);
+
+static ssize_t partition_size_mib_show(const struct class *class,
+                                  const struct class_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%llu\n", MEM100_PART_BYTES / (1024 * 1024));
+}
+static CLASS_ATTR_RO(partition_size_mib);
+
+static ssize_t capacity_mib_show(const struct class *class,
+                                  const struct class_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%llu\n", MEM100_CAPACITY_BYTES / (1024 * 1024));
+}
+static CLASS_ATTR_RO(capacity_mib);
 
 static int __init mem100_init(void)
 {
@@ -222,6 +268,18 @@ static int __init mem100_init(void)
     if (ret)
         goto err_class;
     ret = class_create_file(mem100_class, &class_attr_capacity_bytes);
+    if (ret)
+        goto err_class;
+    ret = class_create_file(mem100_class, &class_attr_bytes_read);
+    if (ret)
+        goto err_class;
+    ret = class_create_file(mem100_class, &class_attr_bytes_written);
+    if (ret)
+        goto err_class;
+    ret = class_create_file(mem100_class, &class_attr_partition_size_mib);
+    if (ret)
+        goto err_class;
+    ret = class_create_file(mem100_class, &class_attr_capacity_mib);
     if (ret)
         goto err_class;
     pr_info("mem100_device: /dev/%s (301 MiB) loaded\n", MEM100_DISK_NAME);

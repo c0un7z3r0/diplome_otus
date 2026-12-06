@@ -9,14 +9,19 @@ ROOT := $(CURDIR)
 all: module test
 module:
 	$(MAKE) -C $(KDIR) M=$(ROOT) modules
-test: build/test_device
+test: build/test_device build/test_mbr
 
 build/test_device: test/test_device.c inc/mem100_device.h inc/mem100_device_ioctl.h
 	@mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Iinc -o $@ $<
 
+build/test_mbr: test/test_mbr.c inc/mem100_device.h inc/mem100_device_ioctl.h
+	@mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Iinc -o $@ $<
+
 check: test
 	sudo ./build/test_device
+	sudo ./build/test_mbr
 
 load: module
 	sudo insmod $(ROOT)/mem100_device.ko
