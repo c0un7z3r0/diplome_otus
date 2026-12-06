@@ -11,6 +11,9 @@
 #include "mem100_device_ioctl.h"
 #include <linux/uaccess.h>
 #include <linux/capability.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
+#include <linux/device.h>
 
 static u8 *storage;
 static struct gendisk *disk;
@@ -133,6 +136,41 @@ static void mem100_mbr_init(void)
     storage[511] = 0xaa;
 }
 
+static struct proc_dir_entry *mem100_proc;
+
+static int mem100_proc_show(struct seq_file *m, void *unused)
+{
+    struct mem100_stats copy = mem100_stats_snapshot();
+
+    seq_printf(m, "capacity_bytes: %llu\nread_requests: %llu\nwrite_requests: %llu\n",
+               MEM100_CAPACITY_BYTES, copy.read_requests, copy.write_requests);
+    return 0;
+}
+
+static struct class *mem100_class;
+
+static ssize_t read_requests_show(const struct class *class,
+                                  const struct class_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%llu\n", mem100_stats_snapshot().read_requests);
+}
+static CLASS_ATTR_RO(read_requests);
+
+static ssize_t write_requests_show(const struct class *class,
+                                   const struct class_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%llu\n", mem100_stats_snapshot().write_requests);
+}
+static CLASS_ATTR_RO(write_requests);
+
+static ssize_t capacity_bytes_show(const struct class *class,
+                                   const struct class_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%llu\n", MEM100_CAPACITY_BYTES);
+}
+static CLASS_ATTR_RO(capacity_bytes);
+
+
 static int __init mem100_init(void)
 {
     int ret;
@@ -167,9 +205,34 @@ static int __init mem100_init(void)
     ret = add_disk(disk);
     if (ret)
         goto err_disk;
+    mem100_proc = proc_create_single("my_device", 0444, NULL, mem100_proc_show);
+    if (!mem100_proc) {
+        ret = -ENOMEM;
+        goto err_added;
+    }
+    mem100_class = class_create("my_device");
+    if (IS_ERR(mem100_class)) {
+        ret = PTR_ERR(mem100_class);
+        goto err_proc;
+    }
+    ret = class_create_file(mem100_class, &class_attr_read_requests);
+    if (ret)
+        goto err_class;
+    ret = class_create_file(mem100_class, &class_attr_write_requests);
+    if (ret)
+        goto err_class;
+    ret = class_create_file(mem100_class, &class_attr_capacity_bytes);
+    if (ret)
+        goto err_class;
     pr_info("mem100_device: /dev/%s (301 MiB) loaded\n", MEM100_DISK_NAME);
     return 0;
 
+err_class:
+    class_destroy(mem100_class);
+err_proc:
+    proc_remove(mem100_proc);
+err_added:
+    del_gendisk(disk);
 err_disk:
     put_disk(disk);
 err_tags:
@@ -181,6 +244,8 @@ err_storage:
 
 static void __exit mem100_exit(void)
 {
+    class_destroy(mem100_class);
+    proc_remove(mem100_proc);
     del_gendisk(disk);
     put_disk(disk);
     blk_mq_free_tag_set(&tag_set);

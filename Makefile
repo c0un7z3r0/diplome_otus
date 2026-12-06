@@ -11,7 +11,7 @@ module:
 	$(MAKE) -C $(KDIR) M=$(ROOT) modules
 test: build/test_device
 
-build/test_device: test/test_device.c inc/mem100_device.h
+build/test_device: test/test_device.c inc/mem100_device.h inc/mem100_device_ioctl.h
 	@mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Iinc -o $@ $<
 

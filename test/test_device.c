@@ -7,6 +7,7 @@
 #include <sys/ioctl.h>
 #include <linux/fs.h>
 #include "mem100_device.h"
+#include "mem100_device_ioctl.h"
 
 int main(void)
 {
@@ -28,6 +29,10 @@ int main(void)
             if (st[i].st_rdev == st[j].st_rdev)
                 goto out;
     }
+    if (ioctl(fd[0], MEM100_RESET_STATS)) {
+        perror("reset stats");
+        goto out;
+    }
     /* Write all partitions before reading any, to detect aliasing. */
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 3; j++) {
@@ -46,6 +51,42 @@ int main(void)
                 goto out;
         }
         printf("PASS: %s read/write and isolation\n", paths[i]);
+    }
+    {
+        struct mem100_stats stats;
+        unsigned long long capacity, reads, writes;
+        FILE *f;
+
+        if (ioctl(fd[0], MEM100_GET_STATS, &stats) ||
+            !stats.read_requests || !stats.write_requests)
+            goto out;
+        f = fopen("/proc/my_device", "r");
+        if (!f)
+            goto out;
+        int count = fscanf(f, "capacity_bytes: %llu\nread_requests: %llu\nwrite_requests: %llu",
+                           &capacity, &reads, &writes);
+        fclose(f);
+        if (count != 3 || capacity != MEM100_CAPACITY_BYTES ||
+            reads < stats.read_requests || writes < stats.write_requests)
+            goto out;
+        const char *attrs[] = {"capacity_bytes", "read_requests", "write_requests"};
+        const unsigned long long minimum[] = {capacity, reads, writes};
+        for (int i = 0; i < 3; i++) {
+            char path[128];
+            unsigned long long value;
+            snprintf(path, sizeof(path), "/sys/class/my_device/%s", attrs[i]);
+            f = fopen(path, "r");
+            if (!f)
+                goto out;
+            count = fscanf(f, "%llu", &value);
+            fclose(f);
+            if (count != 1 || (i == 0 ? value != minimum[i] : value < minimum[i]))
+                goto out;
+        }
+        if (ioctl(fd[0], MEM100_RESET_STATS) || ioctl(fd[0], MEM100_GET_STATS, &stats) ||
+            stats.read_requests || stats.write_requests)
+            goto out;
+        puts("PASS: ioctl, procfs, sysfs and reset");
     }
     result = 0;
 out:
