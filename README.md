@@ -8,3 +8,5 @@ The 301 MiB disk contains an MBR and three 100 MiB partitions, starting at
 Verify device ownership before destructive tests; never mount the disk during tests.
 The test writes distinct patterns to all three partitions before reading them back, checking isolation and boundary offsets.
 Use `make KDIR=/path/to/headers` for alternate build headers.
+
+Custom ioctl: MEM100_GET_STATS returns global successful read/write request counts; MEM100_RESET_STATS resets both (CAP_SYS_ADMIN required). See inc/mem100_device_ioctl.h.

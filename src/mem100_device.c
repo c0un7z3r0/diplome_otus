@@ -8,11 +8,27 @@
 #include <linux/spinlock.h>
 #include <linux/version.h>
 #include "mem100_device.h"
+#include "mem100_device_ioctl.h"
+#include <linux/uaccess.h>
+#include <linux/capability.h>
 
 static u8 *storage;
 static struct gendisk *disk;
 static struct blk_mq_tag_set tag_set;
 static DEFINE_SPINLOCK(storage_lock);
+static DEFINE_SPINLOCK(stats_lock);
+static struct mem100_stats stats;
+
+static struct mem100_stats mem100_stats_snapshot(void)
+{
+    struct mem100_stats copy;
+    unsigned long flags;
+
+    spin_lock_irqsave(&stats_lock, flags);
+    copy = stats;
+    spin_unlock_irqrestore(&stats_lock, flags);
+    return copy;
+}
 
 static blk_status_t mem100_queue_rq(struct blk_mq_hw_ctx *hctx,
                                    const struct blk_mq_queue_data *bd)
@@ -51,6 +67,12 @@ static blk_status_t mem100_queue_rq(struct blk_mq_hw_ctx *hctx,
         kunmap_local(mapped);
         offset += bvec.bv_len;
     }
+    spin_lock_irqsave(&stats_lock, flags);
+    if (op == REQ_OP_READ)
+        stats.read_requests++;
+    else
+        stats.write_requests++;
+    spin_unlock_irqrestore(&stats_lock, flags);
 finish:
     blk_mq_end_request(rq, status);
     return BLK_STS_OK;
@@ -60,7 +82,33 @@ static const struct blk_mq_ops mq_ops = {
     .queue_rq = mem100_queue_rq,
 };
 
+static int mem100_ioctl(struct block_device *bdev, blk_mode_t mode,
+                        unsigned int cmd, unsigned long arg)
+{
+    struct mem100_stats copy;
+    unsigned long flags;
+
+    switch (cmd) {
+    case MEM100_GET_STATS:
+        copy = mem100_stats_snapshot();
+        return copy_to_user((void __user *)arg, &copy, sizeof(copy)) ? -EFAULT : 0;
+    case MEM100_RESET_STATS:
+        if (!capable(CAP_SYS_ADMIN))
+            return -EPERM;
+        spin_lock_irqsave(&stats_lock, flags);
+        memset(&stats, 0, sizeof(stats));
+        spin_unlock_irqrestore(&stats_lock, flags);
+        return 0;
+    default:
+        return -ENOTTY;
+    }
+}
+
 static const struct block_device_operations mem100_fops = {
+    .ioctl = mem100_ioctl,
+#ifdef CONFIG_COMPAT
+    .compat_ioctl = blkdev_compat_ptr_ioctl,
+#endif
     .owner = THIS_MODULE,
 };
 
