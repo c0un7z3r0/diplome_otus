@@ -15,13 +15,27 @@
 #include <linux/seq_file.h>
 #include <linux/device.h>
 
+/* Load-time policy: immutable while requests can be in flight. */
+static bool protect_mbr = true;
+module_param(protect_mbr, bool, 0444);
+MODULE_PARM_DESC(protect_mbr, "Protect MBR and reserved sectors from writes");
+
 static u8 *storage;
 static struct gendisk *disk;
 static struct blk_mq_tag_set tag_set;
+/* Separate locks avoid holding the storage lock during statistics access. */
 static DEFINE_SPINLOCK(storage_lock);
 static DEFINE_SPINLOCK(stats_lock);
 static struct mem100_stats stats;
 
+/**
+ * mem100_stats_snapshot - Capture a consistent set of device counters.
+ *
+ * The statistics lock serializes snapshots, updates and resets. Capacity
+ * is immutable and is supplied separately from the mutable counters.
+ *
+ * Return: A by-value snapshot of the device-wide statistics.
+ */
 static struct mem100_stats mem100_stats_snapshot(void)
 {
     struct mem100_stats copy;
@@ -34,6 +48,19 @@ static struct mem100_stats mem100_stats_snapshot(void)
     return copy;
 }
 
+/**
+ * mem100_queue_rq - Complete a block request against the RAM backing store.
+ * @hctx: Hardware queue context (unused by this single-queue driver).
+ * @bd: Queue data containing the request to process.
+ *
+ * Validate the entire request before copying any segment. Storage locking
+ * serializes individual segment copies, not entire multi-segment requests.
+ * Flushes need no backing-store operation because storage is volatile RAM.
+ * Only successful read/write requests contribute to the statistics.
+ *
+ * Return: BLK_STS_OK after completing the request; the actual I/O status
+ * is passed to blk_mq_end_request().
+ */
 static blk_status_t mem100_queue_rq(struct blk_mq_hw_ctx *hctx,
                                    const struct blk_mq_queue_data *bd)
 {
@@ -53,16 +80,19 @@ static blk_status_t mem100_queue_rq(struct blk_mq_hw_ctx *hctx,
         status = BLK_STS_NOTSUPP;
         goto finish;
     }
+    /* Subtraction avoids overflow in offset + length. */
     if (offset > MEM100_CAPACITY_BYTES ||
         length > MEM100_CAPACITY_BYTES - offset) {
         status = BLK_STS_IOERR;
         goto finish;
     }
     /* Keep the MBR and alignment gap immutable, even via the whole disk. */
-    if (op == REQ_OP_WRITE && length && offset < MEM100_RESERVED_BYTES) {
+    if (protect_mbr && op == REQ_OP_WRITE && length &&
+        offset < MEM100_RESERVED_BYTES) {
         status = BLK_STS_IOERR;
         goto finish;
     }
+    /* Request pages may require a temporary CPU mapping. */
     rq_for_each_segment(bvec, rq, iter) {
         void *mapped = kmap_local_page(bvec.bv_page);
         u8 *buffer = (u8 *)mapped + bvec.bv_offset;
@@ -94,6 +124,19 @@ static const struct blk_mq_ops mq_ops = {
     .queue_rq = mem100_queue_rq,
 };
 
+/**
+ * mem100_ioctl - Handle device-wide statistics commands.
+ * @bdev: Block device on which the command was issued.
+ * @mode: Open mode supplied by the block layer (unused).
+ * @cmd: Encoded ioctl command, including the ABI structure size.
+ * @arg: Userspace destination pointer for GET; unused for RESET.
+ *
+ * Reset requires CAP_SYS_ADMIN.
+ * Copying to userspace occurs outside the statistics lock.
+ *
+ * Return: 0 on success, -EFAULT for an invalid user buffer, -EPERM for
+ * an unauthorized reset, or -ENOTTY for an unsupported command.
+ */
 static int mem100_ioctl(struct block_device *bdev, blk_mode_t mode,
                         unsigned int cmd, unsigned long arg)
 {
@@ -101,10 +144,6 @@ static int mem100_ioctl(struct block_device *bdev, blk_mode_t mode,
     unsigned long flags;
 
     switch (cmd) {
-    case MEM100_GET_STATS_V1:
-        copy = mem100_stats_snapshot();
-        return copy_to_user((void __user *)arg, &copy,
-                            sizeof(struct mem100_stats_v1)) ? -EFAULT : 0;
     case MEM100_GET_STATS:
         copy = mem100_stats_snapshot();
         return copy_to_user((void __user *)arg, &copy, sizeof(copy)) ? -EFAULT : 0;
@@ -129,6 +168,13 @@ static const struct block_device_operations mem100_fops = {
 };
 
 /* MBR entries use little-endian 512-byte LBA units. */
+/**
+ * mem100_mbr_init - Populate the DOS partition table in zeroed storage.
+ *
+ * Create three Linux-type primary partitions after the 1 MiB alignment
+ * gap. Encode start and length as little-endian LBA values and append
+ * the MBR signature. Called before the disk is published to the block layer.
+ */
 static void mem100_mbr_init(void)
 {
     unsigned int i;
@@ -151,6 +197,13 @@ static void mem100_mbr_init(void)
 
 static struct proc_dir_entry *mem100_proc;
 
+/**
+ * mem100_proc_show - Export a snapshot and the configured disk layout.
+ * @m: Sequential file output context.
+ * @unused: Iterator argument, unused by the single-record implementation.
+ *
+ * Return: 0 after emitting the record.
+ */
 static int mem100_proc_show(struct seq_file *m, void *unused)
 {
     struct mem100_stats copy = mem100_stats_snapshot();
@@ -167,6 +220,14 @@ static int mem100_proc_show(struct seq_file *m, void *unused)
 
 static struct class *mem100_class;
 
+/**
+ * read_requests_show - Export the successful read request count.
+ * @class: Owning sysfs class.
+ * @attr: Attribute being read.
+ * @buf: Sysfs output buffer.
+ *
+ * Return: Number of bytes emitted, including the newline.
+ */
 static ssize_t read_requests_show(const struct class *class,
                                   const struct class_attribute *attr, char *buf)
 {
@@ -174,6 +235,14 @@ static ssize_t read_requests_show(const struct class *class,
 }
 static CLASS_ATTR_RO(read_requests);
 
+/**
+ * write_requests_show - Export the successful write request count.
+ * @class: Owning sysfs class.
+ * @attr: Attribute being read.
+ * @buf: Sysfs output buffer.
+ *
+ * Return: Number of bytes emitted, including the newline.
+ */
 static ssize_t write_requests_show(const struct class *class,
                                    const struct class_attribute *attr, char *buf)
 {
@@ -181,6 +250,14 @@ static ssize_t write_requests_show(const struct class *class,
 }
 static CLASS_ATTR_RO(write_requests);
 
+/**
+ * capacity_bytes_show - Export the total disk capacity in bytes.
+ * @class: Owning sysfs class.
+ * @attr: Attribute being read.
+ * @buf: Sysfs output buffer.
+ *
+ * Return: Number of bytes emitted, including the newline.
+ */
 static ssize_t capacity_bytes_show(const struct class *class,
                                    const struct class_attribute *attr, char *buf)
 {
@@ -189,6 +266,14 @@ static ssize_t capacity_bytes_show(const struct class *class,
 static CLASS_ATTR_RO(capacity_bytes);
 
 
+/**
+ * bytes_read_show - Export the successful read byte count.
+ * @class: Owning sysfs class.
+ * @attr: Attribute being read.
+ * @buf: Sysfs output buffer.
+ *
+ * Return: Number of bytes emitted, including the newline.
+ */
 static ssize_t bytes_read_show(const struct class *class,
                                   const struct class_attribute *attr, char *buf)
 {
@@ -196,6 +281,14 @@ static ssize_t bytes_read_show(const struct class *class,
 }
 static CLASS_ATTR_RO(bytes_read);
 
+/**
+ * bytes_written_show - Export the successful write byte count.
+ * @class: Owning sysfs class.
+ * @attr: Attribute being read.
+ * @buf: Sysfs output buffer.
+ *
+ * Return: Number of bytes emitted, including the newline.
+ */
 static ssize_t bytes_written_show(const struct class *class,
                                   const struct class_attribute *attr, char *buf)
 {
@@ -203,6 +296,14 @@ static ssize_t bytes_written_show(const struct class *class,
 }
 static CLASS_ATTR_RO(bytes_written);
 
+/**
+ * partition_size_mib_show - Export the configured partition size in MiB.
+ * @class: Owning sysfs class.
+ * @attr: Attribute being read.
+ * @buf: Sysfs output buffer.
+ *
+ * Return: Number of bytes emitted, including the newline.
+ */
 static ssize_t partition_size_mib_show(const struct class *class,
                                   const struct class_attribute *attr, char *buf)
 {
@@ -210,6 +311,14 @@ static ssize_t partition_size_mib_show(const struct class *class,
 }
 static CLASS_ATTR_RO(partition_size_mib);
 
+/**
+ * capacity_mib_show - Export the total disk capacity in MiB.
+ * @class: Owning sysfs class.
+ * @attr: Attribute being read.
+ * @buf: Sysfs output buffer.
+ *
+ * Return: Number of bytes emitted, including the newline.
+ */
 static ssize_t capacity_mib_show(const struct class *class,
                                   const struct class_attribute *attr, char *buf)
 {
@@ -217,6 +326,15 @@ static ssize_t capacity_mib_show(const struct class *class,
 }
 static CLASS_ATTR_RO(capacity_mib);
 
+/**
+ * mem100_init - Allocate and publish the RAM disk and reporting interfaces.
+ *
+ * Initialize the backing store before publishing the disk so partition
+ * scanning can read a valid MBR. Unwind acquired resources in reverse
+ * order on failure.
+ *
+ * Return: 0 on success or a negative errno on failure.
+ */
 static int __init mem100_init(void)
 {
     int ret;
@@ -235,6 +353,7 @@ static int __init mem100_init(void)
     if (ret)
         goto err_storage;
 
+/* Newer kernels accept queue limits as an additional argument. */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 9, 0)
     disk = blk_mq_alloc_disk(&tag_set, NULL, NULL);
 #else
@@ -251,12 +370,12 @@ static int __init mem100_init(void)
     ret = add_disk(disk);
     if (ret)
         goto err_disk;
-    mem100_proc = proc_create_single("my_device", 0444, NULL, mem100_proc_show);
+    mem100_proc = proc_create_single(MEM100_DEVICE_NAME, 0444, NULL, mem100_proc_show);
     if (!mem100_proc) {
         ret = -ENOMEM;
         goto err_added;
     }
-    mem100_class = class_create("my_device");
+    mem100_class = class_create(MEM100_DEVICE_NAME);
     if (IS_ERR(mem100_class)) {
         ret = PTR_ERR(mem100_class);
         goto err_proc;
@@ -282,9 +401,10 @@ static int __init mem100_init(void)
     ret = class_create_file(mem100_class, &class_attr_capacity_mib);
     if (ret)
         goto err_class;
-    pr_info("mem100_device: /dev/%s (301 MiB) loaded\n", MEM100_DISK_NAME);
+    pr_info(MEM100_DEVICE_NAME ": /dev/%s (301 MiB) loaded\n", MEM100_DISK_NAME);
     return 0;
 
+/* Each label releases only resources acquired before that failure. */
 err_class:
     class_destroy(mem100_class);
 err_proc:
@@ -300,6 +420,11 @@ err_storage:
     return ret;
 }
 
+/**
+ * mem100_exit - Remove public interfaces and release backing resources.
+ *
+ * Remove the disk before releasing its queue tags and backing memory.
+ */
 static void __exit mem100_exit(void)
 {
     class_destroy(mem100_class);
@@ -308,7 +433,7 @@ static void __exit mem100_exit(void)
     put_disk(disk);
     blk_mq_free_tag_set(&tag_set);
     vfree(storage);
-    pr_info("mem100_device: unloaded\n");
+    pr_info(MEM100_DEVICE_NAME ": unloaded\n");
 }
 
 module_init(mem100_init);

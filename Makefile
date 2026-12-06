@@ -5,10 +5,28 @@ ccflags-y += -I$(src)/inc
 else
 KDIR ?= /lib/modules/$(shell uname -r)/build
 ROOT := $(CURDIR)
+BUILD_DIR := $(ROOT)/build
+LEGACY_DIR := $(BUILD_DIR)/legacy
+# Query the target headers, not the running kernel (KDIR may be overridden).
+KBUILD_VERSION = $(shell $(MAKE) -s --no-print-directory -C "$(KDIR)" kernelversion)
+# Override with KBUILD_MO=0 or 1 for vendor kernels with backported features.
+KBUILD_MO ?= $(shell printf '%s\n' '$(KBUILD_VERSION)' | awk -F. 'NF >= 2 && $$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/ { print ($$1 > 6 || ($$1 == 6 && $$2 >= 13)) ? 1 : 0 }')
+PROTECT_MBR ?= 1
 .PHONY: all module load unload clean test check
 all: module test
 module:
-	$(MAKE) -C $(KDIR) M=$(ROOT) modules
+	@mkdir -p "$(BUILD_DIR)"
+	@case "$(KBUILD_MO)" in 0|1) ;; *) echo "Cannot determine Kbuild version; set KBUILD_MO=0 or 1" >&2; exit 1;; esac
+	@if [ "$(KBUILD_MO)" = 1 ]; then \
+		$(MAKE) -C "$(KDIR)" M="$(ROOT)" MO="$(BUILD_DIR)" modules; \
+	else \
+		mkdir -p "$(LEGACY_DIR)/src" "$(LEGACY_DIR)/inc" && \
+		cp Makefile "$(LEGACY_DIR)/Makefile" && \
+		cp src/*.c "$(LEGACY_DIR)/src/" && \
+		cp inc/*.h "$(LEGACY_DIR)/inc/" && \
+		$(MAKE) -C "$(KDIR)" M="$(LEGACY_DIR)" modules && \
+		cp "$(LEGACY_DIR)/mem100_device.ko" "$(BUILD_DIR)/mem100_device.ko"; \
+	fi
 test: build/test_device build/test_mbr
 
 build/test_device: test/test_device.c inc/mem100_device.h inc/mem100_device_ioctl.h
@@ -24,10 +42,9 @@ check: test
 	sudo ./build/test_mbr
 
 load: module
-	sudo insmod $(ROOT)/mem100_device.ko
+	sudo insmod "$(BUILD_DIR)/mem100_device.ko" protect_mbr=$(PROTECT_MBR)
 unload:
 	sudo rmmod mem100_device
 clean:
-	$(MAKE) -C $(KDIR) M=$(ROOT) clean
-	rm -rf build
+	rm -rf "$(BUILD_DIR)"
 endif

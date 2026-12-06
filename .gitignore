@@ -1,3 +1,4 @@
+# All normal build outputs.
 /build/
 *.o
 *.ko

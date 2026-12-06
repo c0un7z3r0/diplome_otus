@@ -1,3 +1,7 @@
+/** @file test_device.c
+ * Destructive partition I/O and statistics integration test.
+ * Run only against the dedicated RAM disk with no mounted partitions.
+ */
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
 #include <stdio.h>
@@ -9,6 +13,11 @@
 #include "mem100_device.h"
 #include "mem100_device_ioctl.h"
 
+/**
+ * @brief Verify partition geometry, isolation and statistics interfaces.
+ * @return 0 on success, 1 on failure.
+ * @warning Test patterns overwrite partition data.
+ */
 int main(void)
 {
     const char *paths[] = {"/dev/xda1", "/dev/xda2", "/dev/xda3"};
@@ -40,6 +49,7 @@ int main(void)
             if (pwrite(fd[i], expected, sizeof(expected), offsets[j]) != sizeof(expected))
                 goto out;
         }
+        /* Force writeback and invalidate cached data before read verification. */
         if (fsync(fd[i]) || ioctl(fd[i], BLKFLSBUF))
             goto out;
     }
@@ -63,7 +73,7 @@ int main(void)
             stats.bytes_written < 9 * sizeof(expected) ||
             stats.capacity_bytes != MEM100_CAPACITY_BYTES)
             goto out;
-        f = fopen("/proc/my_device", "r");
+        f = fopen(MEM100_PROC_PATH, "r");
         if (!f)
             goto out;
         int count = fscanf(f, "capacity_bytes: %llu\nread_requests: %llu\nwrite_requests: %llu\nbytes_read: %llu\nbytes_written: %llu",
@@ -73,13 +83,14 @@ int main(void)
             reads < stats.read_requests || writes < stats.write_requests ||
             bytes_read < stats.bytes_read || bytes_written < stats.bytes_written)
             goto out;
+        /* Separate snapshots may grow due to concurrent I/O. */
         const char *attrs[] = {"capacity_bytes", "read_requests", "write_requests",
                                "bytes_read", "bytes_written", "partition_size_mib", "capacity_mib"};
         const unsigned long long minimum[] = {capacity, reads, writes, bytes_read, bytes_written, 100, 301};
         for (int i = 0; i < 7; i++) {
             char path[128];
             unsigned long long value;
-            snprintf(path, sizeof(path), "/sys/class/my_device/%s", attrs[i]);
+            snprintf(path, sizeof(path), MEM100_SYSFS_PATH "/%s", attrs[i]);
             f = fopen(path, "r");
             if (!f)
                 goto out;
@@ -96,6 +107,7 @@ int main(void)
     }
     result = 0;
 out:
+    /* Close only descriptors acquired before a possible failure. */
     for (int i = 0; i < 3; i++)
         if (fd[i] >= 0 && close(fd[i]))
             result = 1;
