@@ -10,8 +10,8 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <linux/fs.h>
-#include "mem100_device.h"
-#include "mem100_device_ioctl.h"
+#include "mem3x100_device.h"
+#include "mem3x100_device_ioctl.h"
 
 /**
  * @brief Verify partition geometry, isolation and statistics interfaces.
@@ -21,7 +21,7 @@
 int main(void)
 {
     const char *paths[] = {"/dev/xda1", "/dev/xda2", "/dev/xda3"};
-    const off_t offsets[] = {0, 4096, MEM100_PART_BYTES - 4096};
+    const off_t offsets[] = {0, 4096, MEM3X100_PART_BYTES - 4096};
     int fd[3] = {-1, -1, -1}, result = 1;
     unsigned char expected[4096], actual[4096];
     struct stat st[3];
@@ -30,7 +30,7 @@ int main(void)
     for (int i = 0; i < 3; i++) {
         fd[i] = open(paths[i], O_RDWR | O_EXCL);
         if (fd[i] < 0 || fstat(fd[i], &st[i]) || !S_ISBLK(st[i].st_mode) ||
-            ioctl(fd[i], BLKGETSIZE64, &size) || size != MEM100_PART_BYTES) {
+            ioctl(fd[i], BLKGETSIZE64, &size) || size != MEM3X100_PART_BYTES) {
             fprintf(stderr, "Invalid partition: %s\n", paths[i]);
             goto out;
         }
@@ -38,7 +38,7 @@ int main(void)
             if (st[i].st_rdev == st[j].st_rdev)
                 goto out;
     }
-    if (ioctl(fd[0], MEM100_RESET_STATS)) {
+    if (ioctl(fd[0], MEM3X100_RESET_STATS)) {
         perror("reset stats");
         goto out;
     }
@@ -63,23 +63,23 @@ int main(void)
         printf("PASS: %s read/write and isolation\n", paths[i]);
     }
     {
-        struct mem100_stats stats;
+        struct mem3x100_stats stats;
         unsigned long long capacity, reads, writes, bytes_read, bytes_written;
         FILE *f;
 
-        if (ioctl(fd[0], MEM100_GET_STATS, &stats) ||
+        if (ioctl(fd[0], MEM3X100_GET_STATS, &stats) ||
             !stats.read_requests || !stats.write_requests ||
             stats.bytes_read < 9 * sizeof(actual) ||
             stats.bytes_written < 9 * sizeof(expected) ||
-            stats.capacity_bytes != MEM100_CAPACITY_BYTES)
+            stats.capacity_bytes != MEM3X100_CAPACITY_BYTES)
             goto out;
-        f = fopen(MEM100_PROC_PATH, "r");
+        f = fopen(MEM3X100_PROC_PATH, "r");
         if (!f)
             goto out;
         int count = fscanf(f, "capacity_bytes: %llu\nread_requests: %llu\nwrite_requests: %llu\nbytes_read: %llu\nbytes_written: %llu",
                            &capacity, &reads, &writes, &bytes_read, &bytes_written);
         fclose(f);
-        if (count != 5 || capacity != MEM100_CAPACITY_BYTES ||
+        if (count != 5 || capacity != MEM3X100_CAPACITY_BYTES ||
             reads < stats.read_requests || writes < stats.write_requests ||
             bytes_read < stats.bytes_read || bytes_written < stats.bytes_written)
             goto out;
@@ -90,7 +90,7 @@ int main(void)
         for (int i = 0; i < 7; i++) {
             char path[128];
             unsigned long long value;
-            snprintf(path, sizeof(path), MEM100_SYSFS_PATH "/%s", attrs[i]);
+            snprintf(path, sizeof(path), MEM3X100_SYSFS_PATH "/%s", attrs[i]);
             f = fopen(path, "r");
             if (!f)
                 goto out;
@@ -99,9 +99,9 @@ int main(void)
             if (count != 1 || ((i == 0 || i >= 5) ? value != minimum[i] : value < minimum[i]))
                 goto out;
         }
-        if (ioctl(fd[0], MEM100_RESET_STATS) || ioctl(fd[0], MEM100_GET_STATS, &stats) ||
+        if (ioctl(fd[0], MEM3X100_RESET_STATS) || ioctl(fd[0], MEM3X100_GET_STATS, &stats) ||
             stats.read_requests || stats.write_requests || stats.bytes_read ||
-            stats.bytes_written || stats.capacity_bytes != MEM100_CAPACITY_BYTES)
+            stats.bytes_written || stats.capacity_bytes != MEM3X100_CAPACITY_BYTES)
             goto out;
         puts("PASS: ioctl, procfs, sysfs and reset");
     }

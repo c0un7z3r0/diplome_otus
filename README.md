@@ -1,4 +1,4 @@
-# mem100_device
+# mem3x100_device
 
 Linux 6.8+ educational RAM disk. Use a disposable VM.
 
@@ -9,11 +9,11 @@ Verify device ownership before destructive tests; never mount the disk during te
 The test writes distinct patterns to all three partitions before reading them back, checking isolation and boundary offsets.
 Use `make KDIR=/path/to/headers` for alternate build headers.
 
-Custom ioctl: MEM100_GET_STATS returns global successful read/write request counts, byte counts and disk capacity; MEM100_RESET_STATS resets all four counters (CAP_SYS_ADMIN required). See inc/mem100_device_ioctl.h.
+Custom ioctl: MEM3X100_GET_STATS returns global successful read/write request counts, byte counts and disk capacity; MEM3X100_RESET_STATS resets all four counters (CAP_SYS_ADMIN required). See inc/mem3x100_device_ioctl.h.
 
-Read global counters and capacity with `cat /proc/mem100_device`.
+Read global counters and capacity with `cat /proc/mem3x100_device`.
 
-Read class attributes in `/sys/class/mem100_device/{read_requests,write_requests,capacity_bytes,bytes_read,bytes_written,partition_size_mib,capacity_mib}`.
+Read class attributes in `/sys/class/mem3x100_device/{read_requests,write_requests,capacity_bytes,bytes_read,bytes_written,partition_size_mib,capacity_mib}`.
 
 `make check` also tests custom ioctl, counter reset, procfs and sysfs. Run without concurrent disk users.
 
@@ -25,7 +25,7 @@ only the kernel module; `make test` builds the userspace executables.
 build outputs by removing `build/` (no kernel headers required for cleaning).
 All generated files stay under `build/`. Linux 6.13+ uses Kbuild's `MO=`;
 Linux 6.8–6.12 builds a copy of the module sources in `build/legacy/` and
-copies the resulting module to `build/mem100_device.ko`. The original
+copies the resulting module to `build/mem3x100_device.ko`. The original
 sources are never compiled in place. Both modes use the same module path
 for `make load`. The test binaries are `build/test_device` and `build/test_mbr`.
 The mode is selected from the target headers' `kernelversion`, including
@@ -39,8 +39,8 @@ make
 make load
 lsblk -b /dev/xda
 cat /proc/partitions
-cat /proc/mem100_device
-cat /sys/class/mem100_device/{capacity_bytes,read_requests,write_requests}
+cat /proc/mem3x100_device
+cat /sys/class/mem3x100_device/{capacity_bytes,read_requests,write_requests}
 make check
 make unload
 make clean
@@ -60,15 +60,15 @@ This replaces the obsolete alloc_disk/make_request_fn interfaces in the assignme
 Verify xda belongs to the loaded module and partitions are unmounted.
 
 ```sh
-printf 'mem100 demo' | sudo dd of=/dev/xda1 bs=512 conv=sync,fsync status=none
+printf 'mem3x100 demo' | sudo dd of=/dev/xda1 bs=512 conv=sync,fsync status=none
 sudo dd if=/dev/xda1 bs=512 count=1 status=none | hexdump -C
 ```
 
 ### Custom ioctl
 
-Include `mem100_device_ioctl.h` in a userspace C program. With an open
-partition fd, call `ioctl(fd, MEM100_GET_STATS, &stats)` where stats is
-`struct mem100_stats`, or `ioctl(fd, MEM100_RESET_STATS)` as root.
+Include `mem3x100_device_ioctl.h` in a userspace C program. With an open
+partition fd, call `ioctl(fd, MEM3X100_GET_STATS, &stats)` where stats is
+`struct mem3x100_stats`, or `ioctl(fd, MEM3X100_RESET_STATS)` as root.
 Counters are global, count successful block requests and transferred bytes (not syscalls),
 and include kernel partition scanning. Reset does not erase disk data.
 The procfs and sysfs interfaces are read-only; each read takes a snapshot.
@@ -102,7 +102,7 @@ selected at insertion time, not changed while the module is loaded.
 
 ```sh
 make load PROTECT_MBR=1
-cat /sys/module/mem100_device/parameters/protect_mbr
+cat /sys/module/mem3x100_device/parameters/protect_mbr
 make check
 make unload
 make load PROTECT_MBR=0

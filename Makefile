@@ -1,6 +1,6 @@
 ifneq ($(KERNELRELEASE),)
-obj-m += mem100_device.o
-mem100_device-y := src/mem100_device.o
+obj-m += mem3x100_device.o
+mem3x100_device-y := src/mem3x100_device.o
 ccflags-y += -I$(src)/inc
 else
 KDIR ?= /lib/modules/$(shell uname -r)/build
@@ -25,15 +25,15 @@ module:
 		cp src/*.c "$(LEGACY_DIR)/src/" && \
 		cp inc/*.h "$(LEGACY_DIR)/inc/" && \
 		$(MAKE) -C "$(KDIR)" M="$(LEGACY_DIR)" modules && \
-		cp "$(LEGACY_DIR)/mem100_device.ko" "$(BUILD_DIR)/mem100_device.ko"; \
+		cp "$(LEGACY_DIR)/mem3x100_device.ko" "$(BUILD_DIR)/mem3x100_device.ko"; \
 	fi
 test: build/test_device build/test_mbr
 
-build/test_device: test/test_device.c inc/mem100_device.h inc/mem100_device_ioctl.h
+build/test_device: test/test_device.c inc/mem3x100_device.h inc/mem3x100_device_ioctl.h
 	@mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Iinc -o $@ $<
 
-build/test_mbr: test/test_mbr.c inc/mem100_device.h inc/mem100_device_ioctl.h
+build/test_mbr: test/test_mbr.c inc/mem3x100_device.h inc/mem3x100_device_ioctl.h
 	@mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Iinc -o $@ $<
 
@@ -42,9 +42,9 @@ check: test
 	sudo ./build/test_mbr
 
 load: module
-	sudo insmod "$(BUILD_DIR)/mem100_device.ko" protect_mbr=$(PROTECT_MBR)
+	sudo insmod "$(BUILD_DIR)/mem3x100_device.ko" protect_mbr=$(PROTECT_MBR)
 unload:
-	sudo rmmod mem100_device
+	sudo rmmod mem3x100_device
 clean:
 	rm -rf "$(BUILD_DIR)"
 endif

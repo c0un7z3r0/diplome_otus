@@ -1,12 +1,12 @@
-/** @file mem100_device_ioctl.h
+/** @file mem3x100_device_ioctl.h
  * Shared kernel/userspace statistics ABI. Fixed-width fields preserve layout.
  */
-#ifndef MEM100_DEVICE_IOCTL_H
-#define MEM100_DEVICE_IOCTL_H
+#ifndef MEM3X100_DEVICE_IOCTL_H
+#define MEM3X100_DEVICE_IOCTL_H
 #include <linux/types.h>
 #include <linux/ioctl.h>
 /** Device-wide statistics; counters describe successful requests. */
-struct mem100_stats {
+struct mem3x100_stats {
     __u64 read_requests; /**< Completed read requests. */
     __u64 write_requests; /**< Completed write requests. */
     __u64 bytes_read; /**< Bytes transferred by successful reads. */
@@ -14,7 +14,7 @@ struct mem100_stats {
     __u64 capacity_bytes; /**< Immutable total disk capacity, including reserved space. */
 };
 /** Copy the statistics snapshot to userspace. */
-#define MEM100_GET_STATS _IOR('M', 1, struct mem100_stats)
+#define MEM3X100_GET_STATS _IOR('M', 1, struct mem3x100_stats)
 /** Reset mutable counters; requires CAP_SYS_ADMIN. */
-#define MEM100_RESET_STATS _IO('M', 2)
+#define MEM3X100_RESET_STATS _IO('M', 2)
 #endif

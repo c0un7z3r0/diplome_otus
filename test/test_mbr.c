@@ -12,8 +12,8 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <linux/fs.h>
-#include "mem100_device.h"
-#include "mem100_device_ioctl.h"
+#include "mem3x100_device.h"
+#include "mem3x100_device_ioctl.h"
 
 /**
  * @brief Read the immutable load-time protection policy from sysfs.
@@ -21,7 +21,7 @@
  */
 static int protection_mode(void)
 {
-    FILE *f = fopen(MEM100_MODULE_PATH "/parameters/protect_mbr", "r");
+    FILE *f = fopen(MEM3X100_MODULE_PATH "/parameters/protect_mbr", "r");
     int c;
 
     if (!f)
@@ -67,19 +67,19 @@ int main(void)
     unsigned char *before = NULL, *after = NULL, *pattern = NULL;
     unsigned long long size;
     struct stat st;
-    struct mem100_stats initial, final;
-    const size_t span = MEM100_RESERVED_BYTES + 4096;
-    const off_t offsets[] = {0, 4096, MEM100_RESERVED_BYTES - 4096};
+    struct mem3x100_stats initial, final;
+    const size_t span = MEM3X100_RESERVED_BYTES + 4096;
+    const off_t offsets[] = {0, 4096, MEM3X100_RESERVED_BYTES - 4096};
     const size_t lengths[] = {4096, 4096, 4096};
 
     if (mode < 0) {
         fprintf(stderr, "Cannot determine MBR protection mode\n");
         return 1;
     }
-    fd = open("/dev/" MEM100_DISK_NAME, O_RDWR | O_EXCL | O_DIRECT);
+    fd = open("/dev/" MEM3X100_DISK_NAME, O_RDWR | O_EXCL | O_DIRECT);
     if (fd < 0 || fstat(fd, &st) || !S_ISBLK(st.st_mode) ||
-        ioctl(fd, BLKGETSIZE64, &size) || size != MEM100_CAPACITY_BYTES ||
-        ioctl(fd, MEM100_GET_STATS, &initial))
+        ioctl(fd, BLKGETSIZE64, &size) || size != MEM3X100_CAPACITY_BYTES ||
+        ioctl(fd, MEM3X100_GET_STATS, &initial))
         goto out;
     /* O_DIRECT requires aligned buffers; offsets and lengths are aligned too. */
     if (posix_memalign((void **)&before, 4096, span) ||
@@ -97,13 +97,13 @@ int main(void)
         if (verify_writable(fd, 0, before, pattern, after))
             goto out;
         memset(pattern, 0xa5, 4096);
-        if (verify_writable(fd, MEM100_RESERVED_BYTES - 4096,
-                            before + MEM100_RESERVED_BYTES - 4096, pattern, after) ||
-            verify_writable(fd, MEM100_RESERVED_BYTES,
-                            before + MEM100_RESERVED_BYTES, pattern, after) ||
+        if (verify_writable(fd, MEM3X100_RESERVED_BYTES - 4096,
+                            before + MEM3X100_RESERVED_BYTES - 4096, pattern, after) ||
+            verify_writable(fd, MEM3X100_RESERVED_BYTES,
+                            before + MEM3X100_RESERVED_BYTES, pattern, after) ||
             pread(fd, after, span, 0) != (ssize_t)span ||
             memcmp(before, after, span) ||
-            ioctl(fd, MEM100_GET_STATS, &final) ||
+            ioctl(fd, MEM3X100_GET_STATS, &final) ||
             final.bytes_written - initial.bytes_written < 6 * 4096 ||
             final.write_requests <= initial.write_requests)
             goto out;
@@ -120,13 +120,13 @@ int main(void)
         }
     }
     if (pread(fd, after, span, 0) != (ssize_t)span || memcmp(before, after, span) ||
-        ioctl(fd, MEM100_GET_STATS, &final) ||
+        ioctl(fd, MEM3X100_GET_STATS, &final) ||
         final.write_requests != initial.write_requests ||
         final.bytes_written != initial.bytes_written)
         goto out;
     /* The first writable block must still accept writes. Restore its contents. */
-    if (verify_writable(fd, MEM100_RESERVED_BYTES,
-                        before + MEM100_RESERVED_BYTES, pattern, after))
+    if (verify_writable(fd, MEM3X100_RESERVED_BYTES,
+                        before + MEM3X100_RESERVED_BYTES, pattern, after))
         goto out;
     puts("PASS: MBR, reserved region and writable boundary");
     rc = 0;
